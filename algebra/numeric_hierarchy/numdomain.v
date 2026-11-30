@@ -7,42 +7,6 @@ From mathcomp Require Import porder lattice total_order total_order_instances.
 From mathcomp Require Import interval rings_modules_and_algebras divalg poly.
 From mathcomp Require Import orderedzmod orderedring.
 
-(******************************************************************************)
-(*                    Number structures (numdomain.v)                         *)
-(*                                                                            *)
-(* NB: See CONTRIBUTING.md for an introduction to HB concepts and commands.   *)
-(*                                                                            *)
-(* NB: The header of ssrnum.v explains how to use the files in this directory.*)
-(*                                                                            *)
-(* This file defines the following number structures:                         *)
-(*                                                                            *)
-(*  semiNormedZmodType == Zmodule with a semi-norm                            *)
-(*                        The HB class is called SemiNormedZmodule.           *)
-(*      normedZmodType == Zmodule with a norm                                 *)
-(*                        The HB class is called NormedZmodule.               *)
-(* subNormedZmodType S == join of normedZmodType M and subType (S : pred M)   *)
-(*                        such that val preserves the norm                    *)
-(*                        The HB class is called SubNormedZmodule.            *)
-(*       numDomainType == Integral domain with an order and a norm            *)
-(*                        The HB class is called NumDomain.                   *)
-(*      realDomainType == Num domain where all elements are positive or       *)
-(*                        negative                                            *)
-(*                        The HB class is called RealDomain.                  *)
-(*                                                                            *)
-(* Over these structures, we have the following operations:                   *)
-(*             `|x| == norm of x                                              *)
-(*                                                                            *)
-(* - list of prefixes :                                                       *)
-(*   p : positive                                                             *)
-(*   n : negative                                                             *)
-(*   sp : strictly positive                                                   *)
-(*   sn : strictly negative                                                   *)
-(*   i : interior = in [0, 1] or ]0, 1[                                       *)
-(*   e : exterior = in [1, +oo[ or ]1; +oo[                                   *)
-(*   w : non strict (weak) monotony                                           *)
-(*                                                                            *)
-(******************************************************************************)
-
 Set Implicit Arguments.
 Unset Strict Implicit.
 Unset Printing Implicit Defensive.
@@ -76,57 +40,18 @@ HB.structure Definition NormedZmodule (R : porderZmodType) :=
   { M of SemiNormedZmodule_isPositiveDefinite R M & SemiNormedZmodule R M }.
 Arguments norm {R M} x : rename.
 
-HB.mixin Record Zmodule_isSubNormed (R : porderZmodType) (M : normedZmodType R)
-   (S : pred M) U & SubType M S U & NormedZmodule R U := {
-  norm_valE : forall x : U, norm ((val : U -> M) x) = norm x
+HB.mixin Record Ring_isMulNormed (R : porderRingType) M
+    & GRing.Ring M & NormedZmodule R M := {
+  normr1 : norm (1 : M) = 1;
+  normrM : {morph (norm : M -> R) : x y / x * y}
 }.
 
-#[short(type="subNormedZmodType")]
-HB.structure Definition SubNormedZmodule (R : porderZmodType)
-    (M : normedZmodType R) (S : pred M) :=
-  { U of SubChoice M S U & Num.NormedZmodule R U & GRing.SubZmodule M S U
-       & Zmodule_isSubNormed R M S U }.
+HB.structure Definition NormedRing (R : porderRingType) :=
+  { M of NormedZmodule R M & GRing.Ring M & Ring_isMulNormed R M }.
 
-HB.factory Record Zmodule_isNormed (R : porderZmodType) M
-         & GRing.Zmodule M := {
-  norm : M -> R;
-  ler_normD : forall x y, norm (x + y) <= norm x + norm y;
-  normr0_eq0 : forall x, norm x = 0 -> x = 0;
-  normrMn : forall x n, norm (x *+ n) = norm x *+ n;
-  normrN : forall x, norm (- x) = norm x;
-}.
-HB.builders Context (R : POrderZmodule.type) M & Zmodule_isNormed R M.
-  HB.instance Definition _ :=
-    Zmodule_isSemiNormed.Build R M ler_normD normrMn normrN.
-  HB.instance Definition _ :=
-    SemiNormedZmodule_isPositiveDefinite.Build R M normr0_eq0.
-HB.end.
-
-Module NormedZmoduleExports.
-Bind Scope ring_scope with NormedZmodule.sort.
-(* Notation "[ 'normedZmodType' R 'of' T 'for' cT ]" :=
-  (@clone _ (Phant R) T cT _ idfun)
-  (format "[ 'normedZmodType'  R  'of'  T  'for'  cT ]") :
-  form_scope.
-Notation "[ 'normedZmodType' R 'of' T ]" := (@clone _ (Phant R) T _ _ id)
-  (format "[ 'normedZmodType'  R  'of'  T ]") : form_scope. *)
-End NormedZmoduleExports.
-HB.export NormedZmoduleExports.
-
-HB.structure Definition POrderSemiNormedZmodule (R : porderZmodType) :=
-  { M of POrderZmodule M & Zmodule_isSemiNormed R M}.
-
-HB.structure Definition POrderNormedZmodule (R : porderZmodType) :=
-  { M of POrderZmodule M & Zmodule_isNormed R M}.
-
-HB.structure Definition POrderedSemiNormedZmodule (R : porderZmodType) :=
-  { M of POrderedZmodule M & Zmodule_isSemiNormed R M}.
-
-HB.structure Definition POrderedNormedZmodule (R : porderZmodType) :=
-  { M of POrderedZmodule M & Zmodule_isNormed R M}.
-
-HB.mixin Record NumZmod_isNumRing R & GRing.NzRing R & POrderZmodule R
-  & NormedZmodule (POrderZmodule.clone R _) R := {
+(** Anomaly **)
+HB.mixin Record NumZmod_isNumRing R & POrderRing R
+  & NormedRing (POrderRing.clone R _) R := {
  addr_gt0 : forall x y : R, 0 < x -> 0 < y -> 0 < (x + y);
  ger_leVge : forall x y : R, 0 <= x -> 0 <= y -> (x <= y) || (y <= x);
  normrM : {morph (norm : R -> R) : x y / x * y};
