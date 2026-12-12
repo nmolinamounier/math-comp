@@ -213,38 +213,285 @@ Reserved Notation "E `@[ x --> F ]"
   (at level 60, x name, format "E  `@[ x  -->  F ]").
 Reserved Notation "f `@ F" (at level 60, format "f  `@  F").
 
-HB.mixin Record isFiltered U T := {
+(** Filters *)
+
+HB.mixin Record isFilter {T} (F : set_system T) := {
+  filterT : F setT ;
+  filterI : setI_closed F ;
+  filterS : forall P Q : set T, P `<=` Q -> F P -> F Q
+}.
+
+#[short(type="filterType")]
+HB.structure Definition Filter (T : Type) :=
+  { F of isFilter T F }.
+Arguments filterT {T F} : rename.
+Arguments filterI {T F P Q} : rename.
+Arguments filterS {T F P Q} : rename.
+Definition Filter_sort_fun {T} : filterType T -> (set T -> Prop)
+  := @Filter.sort T.
+#[reversible]
+Coercion Filter_sort_fun : filterType >-> Funclass.
+
+Lemma is_filterP {T} (F : filterType T) : isFilter.axioms_ T F.
+Proof. by constructor; [exact: filterT| exact: @filterI | exact: @filterS]. Qed.
+Hint Resolve is_filterP : core.
+
+HB.mixin Record Filter_isProper {T} (F : set_system T) := {
+  (* changed from analysis : `~ F set0` breaks constructivity, and
+  in particular `have_near`. *)
+  filter_not_empty : forall P, F P -> exists x, P x;
+}.
+
+#[short(type="properFilterType")]
+HB.structure Definition ProperFilter (T : Type) :=
+  { F of Filter T F & Filter_isProper T F }.
+Arguments filter_not_empty {T} F {_} : rename.
+Definition ProperFilter_sort_fun {T} : properFilterType T -> (set T -> Prop)
+  := @ProperFilter.sort T.
+#[reversible]
+Coercion ProperFilter_sort_fun : properFilterType >-> Funclass.
+
+HB.factory Record isProperFilter {T} (F : set_system T) := {
+  filterT : F setT ;
+  filterI : setI_closed F ;
+  filterS : forall P Q : set T, P `<=` Q -> F P -> F Q ;
+  filter_not_empty : forall P, F P -> exists x, P x
+}.
+HB.builders Context T F & isProperFilter T F.
+
+HB.instance Definition _ := isFilter.Build T F filterT filterI filterS.
+HB.instance Definition _ := Filter_isProper.Build T F filter_not_empty.
+
+HB.end.
+
+Lemma is_proper_filterP {T} (F : properFilterType T) :
+  isProperFilter.axioms_ T F.
+Proof.
+by constructor; [
+  exact:filterT |
+  exact:@filterI |
+  exact:@filterS |
+  exact:filter_not_empty].
+Qed.
+Hint Resolve is_proper_filterP : core.
+
+Section filter_setT.
+Context (T : Type).
+
+#[refine]
+Let filter_setT := isFilter.Build T [set: set T] _ _ _.
+Proof. all: by []. Qed.
+
+HB.instance Definition _ := filter_setT.
+End filter_setT.
+
+Lemma filterP_strong T (F : filterType T) (P : set T) :
+  (exists Q : set T, exists FQ : F Q, forall x : T, Q x -> P x) <-> F P.
+Proof.
+split; last by exists P.
+by move=> [Q [FQ QP]]; apply: (filterS QP).
+Qed.
+
+Lemma filter_not_empty_ex {T : Type} (F : set_system T) :
+  (forall P, F P -> exists x, P x) -> ~ F set0.
+Proof. by move=> /(_ set0) ex /ex []. Qed.
+
+Inductive filter_spec {T} (F : set_system T) : set_system T -> Type :=
+| IsFilterType (ax : Filter.axioms_ F) : filter_spec F (Filter.Pack ax).
+
+Lemma filterP {T} (F : set_system T) :
+  isFilter.axioms_ T F -> filter_spec F F.
+Proof.
+move=> FA.
+pose G : filterType T := HB.pack F FA.
+by have {2}-> : F = G.
+Qed.
+
+Inductive pfilter_spec {T} (F : set_system T) : set_system T -> Type :=
+| IsProperFilterType (ax : ProperFilter.axioms_ F) :
+    pfilter_spec F (ProperFilter.Pack ax).
+
+Lemma filter_proper_filterP {T} {F : filterType T} :
+  (forall P, F P -> exists x, P x) ->
+  pfilter_spec F F.
+Proof.
+move=> FP.
+have FB := Filter_isProper.Build T F FP.
+pose G : properFilterType T := HB.pack (Filter.sort F) FB.
+by have {2}-> : F = G :> set_system T by [].
+Qed.
+
+Lemma proper_filter_ex {T} {F : set_system T} :
+  isFilter.axioms_ _ F ->
+  (forall P, F P -> exists x, P x) ->
+  isProperFilter.axioms_ _ F.
+Proof. by case/filterP => [?] /filter_proper_filterP[]. Qed.
+
+#[deprecated(since="mathcomp 2.8.0", use=proper_filter_ex)]
+Notation Build_ProperFilter_ex := proper_filter_ex.
+
+Lemma proper_filterP {T} {F : set_system T} :
+  isProperFilter.axioms_ T F -> pfilter_spec F F.
+Proof.
+move=> FA.
+pose G : properFilterType T := HB.pack F FA.
+by have {2}-> : F = G.
+Qed.
+
+(* TODO *)
+(* HB.instance Definition _ T := isFiltered.Build T (filter_on T) (@filter T). 
+
+Lemma nbhs_filter_onE T (F : filter_on T) : nbhs F = nbhs (filter F).
+Proof. by []. Qed.
+Definition nbhs_simpl := (@nbhs_simpl, @nbhs_filter_onE).
+
+Lemma near_filter_onE T (F : filter_on T) (P : set T) :
+  (\forall x \near F, P x) = \forall x \near filter F, P x.
+Proof. by []. Qed.
+Definition near_simpl := (@near_simpl, @near_filter_onE).
+
+
+Lemma filter_nbhsT {T : Type} (F : set_system T) :
+   Filter F -> nbhs F setT.
+Proof. by move=> FF; apply: filterT. Qed.
+#[global] Hint Resolve filter_nbhsT : core.
+
+Lemma nearT {T : Type} (F : set_system T) : Filter F -> \forall _ \near F, True.
+Proof. by move=> FF; apply: filterT. Qed.
+#[global] Hint Resolve nearT : core.
+
+Definition Build_ProperFilter_ex {T : Type} (F : set_system T)
+  (filter_ex : forall P, F P -> exists x, P x)
+  (FF : Filter F) :=
+  Build_ProperFilter filter_ex FF. *)
+
+HB.mixin Record isPreFiltered U T := {
   nbhs : T -> set_system U
 }.
 
 (* N.B. We removed choice from this structure because it prevents `set_system`
   to be filtered, which breaks `near_acc`. *)
-#[short(type="filteredType")]
-HB.structure Definition Filtered (U : Type) := {T of isFiltered U T}.
-Arguments nbhs {_ _} _ _ : simpl never.
+#[short(type="preFilteredType")]
+HB.structure Definition PreFiltered (U : Type) := { T of isPreFiltered U T }.
+Arguments nbhs {_ T} _ : simpl never, rename.
 
-HB.structure Definition ChoiceFiltered (U : Type) := {T of Choice T & Filtered U T }.
+HB.structure Definition ChoicePreFiltered (U : Type) :=
+  { T of Choice T & PreFiltered U T }.
+
+HB.structure Definition PointedPreFiltered (U : Type) :=
+  { T of Pointed T & PreFiltered U T }.
+
+HB.mixin Record PreFiltered_isFiltered U T & PreFiltered U T := {
+  nbhs_filterP : forall x : T, isFilter.axioms_ _ (nbhs x)
+}.
+
+#[short(type="filteredType")]
+HB.structure Definition Filtered (U : Type) :=
+  { T of PreFiltered U T & PreFiltered_isFiltered U T }.
+
+HB.structure Definition ChoiceFiltered (U : Type) :=
+  { T of Choice T & Filtered U T }.
 
 #[short(type="pfilteredType")]
-HB.structure Definition PointedFiltered (U : Type) := {T of Pointed T & isFiltered U T}.
+HB.structure Definition PointedFiltered (U : Type) :=
+  { T of Pointed T & Filtered U T }.
 
-HB.instance Definition _ T := isFiltered.Build T (set_system T) id.
+HB.factory Record isFiltered U T := {
+  nbhs : T -> filterType U
+}.
+HB.builders Context U T & isFiltered U T.
 
-(* Marker mixin to distinguish Nbhs from Filtered for HB *)
+HB.instance Definition _ := isPreFiltered.Build U T nbhs.
+
+Let nbhs_pfilterP x : isFilter.axioms_ _ (nbhs x).
+Proof. by []. Qed.
+
+HB.instance Definition _ := PreFiltered_isFiltered.Build U T nbhs_pfilterP.
+
+HB.end.
+
+HB.mixin Record Filtered_isProperFiltered U T & Filtered U T := {
+  nbhs_pfilterP : forall (x : T) (A : set U),
+    nbhs x A -> (exists y, A y)
+}.
+
+#[short(type="properFilteredType")]
+HB.structure Definition ProperFiltered (U : Type) :=
+  { T of Filtered U T & Filtered_isProperFiltered U T }.
+
+HB.structure Definition ChoiceProperFiltered (U : Type) :=
+  { T of Choice T & ProperFiltered U T }.
+
+#[short(type="pProperfilteredType")]
+HB.structure Definition PointedProperFiltered (U : Type) :=
+  { T of Pointed T & ProperFiltered U T }.
+
+HB.factory Record isProperFiltered U T := {
+  nbhs : T -> properFilterType U
+}.
+HB.builders Context U T & isProperFiltered U T.
+
+HB.instance Definition _ := isFiltered.Build U T nbhs.
+
+#[refine]
+Let nbhs_pfiltered := Filtered_isProperFiltered.Build U T _.
+Proof. by move=> ?; exact: filter_not_empty. Qed.
+
+HB.instance Definition _ := nbhs_pfiltered.
+
+HB.end.
+
+Section nbhs_filtered.
+Context U (T : filteredType U).
+
+Let nbhs_filter (x : T) : isFilter.axioms_ U (nbhs x).
+Proof. by case: (nbhs_filterP x). Qed.
+
+HB.instance Definition _ x := nbhs_filter x.
+
+End nbhs_filtered.
+
+Section nbhs_pfiltered.
+Context U (T : properFilteredType U).
+
+#[refine]
+Let nbhs_pfilter (x : T) := Filter_isProper.Build _ (nbhs x) _.
+Proof. exact: nbhs_pfilterP. Qed.
+
+HB.instance Definition _ x := nbhs_pfilter x.
+
+End nbhs_pfiltered.
+
+HB.instance Definition _ T := isPreFiltered.Build T (set_system T) id.
+HB.instance Definition _ T :=
+  isFiltered.Build T (filterType T) (@Filter.sort T).
+HB.instance Definition _ T :=
+  isProperFiltered.Build T (properFilterType T) (@ProperFilter.sort T).
+
+(* Marker mixin to distinguish Nbhs from PreFiltered for HB *)
 HB.mixin Record selfFiltered T := {}.
 
-HB.factory Record hasNbhs T := { nbhs : T -> set_system T }.
-HB.builders Context T & hasNbhs T.
-  HB.instance Definition _ := isFiltered.Build T T nbhs.
+HB.factory Record hasPreNbhs T := { nbhs : T -> set_system T }.
+HB.builders Context T & hasPreNbhs T.
+  HB.instance Definition _ := isPreFiltered.Build T T nbhs.
   #[warnings="-HB.no-new-instance"]
   HB.instance Definition _ := selfFiltered.Build T.
 HB.end.
 
+#[short(type="preNbhsType")]
+HB.structure Definition PreNbhs := { T of Choice T & hasPreNbhs T }.
+
 #[short(type="nbhsType")]
-HB.structure Definition Nbhs := {T of Choice T & hasNbhs T}.
+HB.structure Definition Nbhs := { T of PreNbhs T & ProperFiltered T T }.
 
 #[short(type="pnbhsType")]
-HB.structure Definition PointedNbhs := {T of Pointed T & hasNbhs T}.
+HB.structure Definition PointedNbhs := { T of Pointed T & Nbhs T }.
+
+HB.factory Record hasNbhs T := { nbhs : T -> properFilterType T }.
+HB.builders Context T & hasNbhs T.
+  HB.instance Definition _ := hasPreNbhs.Build T nbhs.
+  HB.instance Definition _ := isProperFiltered.Build T T nbhs.
+HB.end.
 
 Definition filter_from {I T : Type} (D : set I) (B : I -> set T) :
   set_system T := [set P | exists2 i, D i & B i `<=` P].
@@ -253,6 +500,38 @@ Definition filter_prod {T U : Type}
   (F : set_system T) (G : set_system U) : set_system (T * U) :=
   filter_from (fun P => F P.1 /\ G P.2) (fun P => P.1 `*` P.2).
 
+Section filter_prod_filter.
+Context {T U} (F : filterType T) (G : filterType U).
+
+#[refine]
+Let filter_prod_filter := isFilter.Build _ (filter_prod F G) _ _ _.
+Proof.
+- by exists (setT, setT) => //=; split; exact: filterT.
+- move=> A B [[A1 A2] /= [FA1 FA2] A12A] [[B1 B2] /= [GB1 GB2] B12B].
+  exists (A1 `&` B1, A2 `&` B2) => /=; first by split; apply: filterI.
+  move=> [x y] /= [[? ?] [? ?]].
+  by split; [ apply: A12A | apply:B12B ].
+- move=> P Q PQ [[P1 P2] /= [FP1 GP2] P12P].
+  by exists (P1, P2) => //=; apply: subset_trans PQ.
+Qed.
+
+HB.instance Definition _ := filter_prod_filter.
+
+End filter_prod_filter.
+
+Section filter_prod_pfilter.
+Context {T U} (F : properFilterType T) (G : properFilterType U).
+
+Let filter_not_empty P : filter_prod F G P -> exists x, P x.
+Proof.
+move=> [[A B] /= [] /filter_not_empty[a Aa] /filter_not_empty[b Bb] ABP].
+by exists (a, b); apply: ABP.
+Qed.
+
+HB.instance Definition _ := Filter_isProper.Build _ _ filter_not_empty.
+
+End filter_prod_pfilter.
+
 Section Near.
 
 Local Notation "{ 'all1' P }" := (forall x, P x : Prop) (at level 0).
@@ -260,10 +539,10 @@ Local Notation "{ 'all2' P }" := (forall x y, P x y : Prop) (at level 0).
 Local Notation "{ 'all3' P }" := (forall x y z, P x y z: Prop) (at level 0).
 Local Notation ph := (phantom _).
 
-Definition prop_near1 {X} {fX : filteredType X} (x : fX)
+Definition prop_near1 {X} {fX : preFilteredType X} (x : fX)
    P (phP : ph {all1 P}) := nbhs x P.
 
-Definition prop_near2 {X X'} {fX : filteredType X} {fX' : filteredType X'}
+Definition prop_near2 {X X'} {fX : preFilteredType X} {fX' : preFilteredType X'}
   (x : fX) (x' : fX') := fun P & ph {all2 P} =>
   filter_prod (nbhs x) (nbhs x') (fun x => P x.1 x.2).
 
@@ -309,6 +588,25 @@ Definition type_of_filter {T} (F : set_system T) := T.
 Definition eventually := filter_from setT (fun N => [set n | (N <= n)%N]).
 Notation "'\oo'" := eventually : near_scope.
 
+Section eventually_filter.
+
+#[refine]
+Let eventually_filter := isProperFilter.Build nat \oo _ _ _ _.
+Proof.
+- by exists 0.
+- move=> A B [m _ mA] [n _ nB].
+  exists (m + n) => // k mnk; split.
+  + exact/mA/(leq_trans _ mnk)/leq_addr.
+  + exact/nB/(leq_trans _ mnk)/leq_addl.
+- move=> P Q PQ [n _ nP].
+  by exists n => // k nk; apply/PQ/nP.
+- by move=> P [n _ nP]; exists n; apply: nP => /=.
+Qed.
+
+HB.instance Definition _ := eventually_filter.
+
+End eventually_filter.
+
 Lemma nbhs_infty_ge N : \forall n \near \oo, (N <= n)%N.
 Proof. by exists N. Qed.
 
@@ -316,14 +614,20 @@ Hint Resolve nbhs_infty_ge : core.
 
 Section FilteredTheory.
 
+HB.instance Definition _ X1 X2
+    (Z1 : preFilteredType X1) (Z2 : preFilteredType X2) :=
+  isPreFiltered.Build (X1 * X2)%type (Z1 * Z2)%type
+    (fun x => filter_prod (nbhs x.1) (nbhs x.2)).
+
 HB.instance Definition _ X1 X2 (Z1 : filteredType X1) (Z2 : filteredType X2) :=
   isFiltered.Build (X1 * X2)%type (Z1 * Z2)%type
     (fun x => filter_prod (nbhs x.1) (nbhs x.2)).
 
-HB.instance Definition _ (X1 X2 : nbhsType)  :=
+HB.instance Definition _ (X1 X2 : preNbhsType)  :=
   selfFiltered.Build (X1 * X2)%type.
 
-Lemma cvg_prod T {U U' V V' : filteredType T} (x : U) (l : U') (y : V) (k : V') :
+Lemma cvg_prod T {U U' V V' : preFilteredType T}
+    (x : U) (l : U') (y : V) (k : V') :
   x --> l -> y --> k -> (x, y) --> (l, k).
 Proof.
 move=> xl yk X [[X1 X2] /= [HX1 HX2] H]; exists (X1, X2) => //=.
@@ -332,11 +636,11 @@ Qed.
 
 End FilteredTheory.
 
-Lemma nbhs_nearE {U} {T : filteredType U} (x : T) (P : set U) :
+Lemma nbhs_nearE {U} {T : preFilteredType U} (x : T) (P : set U) :
   nbhs x P = \forall x0 \near x, P x0.
 Proof. by []. Qed.
 
-Lemma near_nbhs {U} {T : filteredType U} (x : T) (P : set U) :
+Lemma near_nbhs {U} {T : preFilteredType U} (x : T) (P : set U) :
   (\forall x \near nbhs x, P x) = (\forall x0 \near x, P x0).
 Proof. by []. Qed.
 
@@ -344,112 +648,18 @@ Lemma near2_curry {U V} (F : set_system U) (G : set_system V) (P : U -> set V) :
   {near F & G, forall x y, P x y} = {near (F, G), forall x, P x.1 x.2}.
 Proof. by []. Qed.
 
-Lemma filter_of_nearI (X : Type) (fX : filteredType X)
+Lemma filter_of_nearI (X : Type) (fX : preFilteredType X)
   (x : fX) : forall P,
   nbhs x P = @prop_near1 X fX x P (inPhantom (forall x, P x)).
 Proof. by []. Qed.
 
+Lemma near_filter {T} {F : filterType T} (P : set T) :
+  (\forall x \near F, P x) = (\forall x \near (F :> set_system _), P x).
+Proof. by []. Qed.
+
 Module Export NearNbhs.
-Definition near_simpl := (@near_nbhs, filter_of_nearI).
+Definition near_simpl := (@near_nbhs, filter_of_nearI, @near_filter).
 End NearNbhs.
-
-(** Filters *)
-
-Class Filter {T : Type} (F : set_system T) := {
-  filterT : F setT ;
-  filterI : setI_closed F ;
-  filterS : forall P Q : set T, P `<=` Q -> F P -> F Q
-}.
-Global Hint Mode Filter - ! : typeclass_instances.
-
-Class ProperFilter {T : Type} (F : set_system T) := {
-  (* changed from analysis : `~ F set0` breaks constructivity, and
-  in particular `have_near`. *)
-  filter_not_empty : forall P, F P -> exists x, P x;
-  filter_filter :: Filter F
-}.
-Global Hint Mode ProperFilter - ! : typeclass_instances.
-Arguments filter_not_empty {T} F {_}.
-Hint Extern 0 (~ _ set0) => solve [apply: filter_not_empty] : core.
-
-Lemma filter_setT (T : Type) : Filter [set: set T].
-Proof. by constructor. Qed.
-
-Lemma filterP_strong T (F : set_system T) {FF : Filter F} (P : set T) :
-  (exists Q : set T, exists FQ  : F Q, forall x : T, Q x -> P x) <-> F P.
-Proof.
-split; last by exists P.
-by move=> [Q [FQ QP]]; apply: (filterS QP).
-Qed.
-
-Structure filter_on T := FilterType {
-  filter :> set_system T;
-  _ : Filter filter
-}.
-Definition filter_class T (F : filter_on T) : Filter F :=
-  let: FilterType _ class := F in class.
-Arguments FilterType {T} _ _.
-#[global] Existing Instance filter_class.
-Coercion filter_filter : ProperFilter >-> Filter.
-
-Structure pfilter_on T := PFilterPack {
-  pfilter :> (T -> Prop) -> Prop;
-  _ : ProperFilter pfilter
-}.
-Definition pfilter_class T (F : pfilter_on T) : ProperFilter F :=
-  let: PFilterPack _ class := F in class.
-Arguments PFilterPack {T} _ _.
-#[global] Existing Instance pfilter_class.
-(* Typeclasses Opaque pfilter. *)
-Canonical pfilter_filter_on T (F : pfilter_on T) :=
-  FilterType F (pfilter_class F).
-Coercion pfilter_filter_on : pfilter_on >-> filter_on.
-Definition PFilterType {T} (F : (T -> Prop) -> Prop)
-  {fF : Filter F} (fN0 : forall P, F P -> exists x, P x) :=
-  PFilterPack F (Build_ProperFilter fN0 fF).
-Arguments PFilterType {T} F {fF} fN0.
-
-HB.instance Definition _ T := isFiltered.Build T (filter_on T) (@filter T).
-
-Global Instance filter_on_Filter T (F : filter_on T) : Filter F.
-Proof. by case: F. Qed.
-Global Instance pfilter_on_ProperFilter T (F : pfilter_on T) : ProperFilter F.
-Proof. by case: F. Qed.
-
-Lemma nbhs_filter_onE T (F : filter_on T) : nbhs F = nbhs (filter F).
-Proof. by []. Qed.
-Definition nbhs_simpl := (@nbhs_simpl, @nbhs_filter_onE).
-
-Lemma near_filter_onE T (F : filter_on T) (P : set T) :
-  (\forall x \near F, P x) = \forall x \near filter F, P x.
-Proof. by []. Qed.
-Definition near_simpl := (@near_simpl, @near_filter_onE).
-
-(* N.B. We could define this constructively with an inclusion instead of set1.
-Program Definition trivial_filter_on T := FilterType [set setT : set T] _.
-Next Obligation.
-split=> // [_ _ -> ->|Q R sQR QT]; first by rewrite setIT.
-by move; rewrite eqEsubset; split => // ? _; apply/sQR; rewrite QT.
-Qed.
-Canonical trivial_filter_on. *)
-
-Lemma filter_nbhsT {T : Type} (F : set_system T) :
-   Filter F -> nbhs F setT.
-Proof. by move=> FF; apply: filterT. Qed.
-#[global] Hint Resolve filter_nbhsT : core.
-
-Lemma nearT {T : Type} (F : set_system T) : Filter F -> \forall _ \near F, True.
-Proof. by move=> FF; apply: filterT. Qed.
-#[global] Hint Resolve nearT : core.
-
-Lemma filter_not_empty_ex {T : Type} (F : set_system T) :
-  (forall P, F P -> exists x, P x) -> ~ F set0.
-Proof. by move=> /(_ set0) ex /ex []. Qed.
-
-Definition Build_ProperFilter_ex {T : Type} (F : set_system T)
-  (filter_ex : forall P, F P -> exists x, P x)
-  (FF : Filter F) :=
-  Build_ProperFilter filter_ex FF.
 
 (* Near Tactic *)
 
@@ -476,30 +686,29 @@ Definition is_nearE := prop_ofE.
 Lemma prop_ofP T F (iF : @in_filter T F) : F (prop_of iF).
 Proof. by rewrite prop_ofE; apply: prop_in_filterP_proj. Qed.
 
-Definition in_filterT T F (FF : Filter F) : @in_filter T F :=
+Definition in_filterT T (F : filterType T) : @in_filter T F :=
   InFilter (filterT).
-Canonical in_filterI T F (FF : Filter F) (P Q : @in_filter T F) :=
+Canonical in_filterI T (F : filterType T) (P Q : @in_filter T F) :=
   InFilter (filterI (prop_in_filterP_proj P) (prop_in_filterP_proj Q)).
 
-Lemma filter_near_of T F (P : @in_filter T F) (Q : set T) : Filter F ->
+Lemma filter_near_of T (F : filterType T) (P : @in_filter T F) (Q : set T) :
   (forall x, prop_of P x -> Q x) -> F Q.
-Proof.
-by move: P => [P FP] FF /=; rewrite prop_ofE /= => /filterS; apply.
-Qed.
+Proof. by move: P => [P FP]; rewrite prop_ofE /= => /filterS; apply. Qed.
 
 Fact near_key : unit. Proof. exact. Qed.
 
 Lemma mark_near (P : Prop) : locked_with near_key P -> P.
 Proof. by rewrite unlock. Qed.
 
-Lemma near_acc T F (P : @in_filter T F) (Q : set T) (FF : Filter F)
+Lemma near_acc T (F : filterType T) (P : @in_filter T F) (Q : set T)
    (FQ : \forall x \near F, Q x) :
-   locked_with near_key (forall x, prop_of (in_filterI FF P (InFilter FQ)) x -> Q x).
+   locked_with near_key (forall x, prop_of (in_filterI P (InFilter FQ)) x -> Q x).
 Proof. by rewrite unlock => x /=; rewrite !prop_ofE /= => -[Px]. Qed.
 
-Lemma near_skip_subproof T F (P Q : @in_filter T F) (G : set T) (FF : Filter F) :
-   locked_with near_key (forall x, prop_of P x -> G x) ->
-   locked_with near_key (forall x, prop_of (in_filterI FF P Q) x -> G x).
+Lemma near_skip_subproof T (F : filterType T) (P Q : @in_filter T F)
+    (G : set T) :
+  locked_with near_key (forall x, prop_of P x -> G x) ->
+  locked_with near_key (forall x, prop_of (in_filterI P Q) x -> G x).
 Proof.
 rewrite !unlock => FG x /=; rewrite !prop_ofE /= => -[Px Qx].
 by have /= := FG x; apply; rewrite prop_ofE.
@@ -536,9 +745,9 @@ Ltac done :=
    | match goal with H : ~ _ |- _ => solve [case H; trivial] end
    | match goal with |- ?x \is_near _ => near: x; apply: prop_ofP end ].
 
-Lemma have_near (U : Type) (fT : filteredType U) (x : fT) (P : Prop) :
-  ProperFilter (nbhs x) -> (\forall x \near x, P) -> P.
-Proof. by move=> [] + _ => /[apply] -[]. Qed.
+Lemma have_near (U : Type) (fT : properFilteredType U) (x : fT) (P : Prop) :
+  (\forall x \near x, P) -> P.
+Proof. by case/filter_not_empty. Qed.
 Arguments have_near {U fT} x.
 
 Tactic Notation "near" constr(F) "=>" ident(x) :=
@@ -549,63 +758,62 @@ Lemma near T (F : set_system T) P (FP : F P) (x : T)
 Proof. by move: Px; rewrite prop_ofE. Qed.
 Arguments near {T F P} FP x Px.
 
-Lemma nearW {T : Type} {F : set_system T} (P : T -> Prop) :
-  Filter F -> (forall x, P x) -> (\forall x \near F, P x).
-Proof. by move=> FF FP; apply: filterS filterT. Qed.
+Lemma nearW {T : Type} {F : filterType T} (P : T -> Prop) :
+  (forall x, P x) -> (\forall x \near F, P x).
+Proof. by move=> FP; apply: filterS filterT. Qed.
 
-Lemma filterE {T : Type} {F : set_system T} :
-  Filter F -> forall P : set T, (forall x, P x) -> F P.
-Proof. by move=> [FT _ +] P fP => /(_ setT); apply. Qed.
+Lemma filterE {T : Type} {F : filterType T} :
+  forall P : set T, (forall x, P x) -> F P.
+Proof. exact: nearW. Qed.
 
-Lemma filter_app (T : Type) (F : set_system T) :
-  Filter F -> forall P Q : set T, F (fun x => P x -> Q x) -> F P -> F Q.
-Proof. by move=> FF P Q subPQ FP; near=> x do suff: P x.
+Lemma filter_app (T : Type) (F : filterType T) :
+  forall P Q : set T, F (fun x => P x -> Q x) -> F P -> F Q.
+Proof.
+by move=> P Q subPQ FP; near=> x do suff: P x.
 Unshelve. all: by end_near. Qed.
 
-Lemma filter_app2 (T : Type) (F : set_system T) :
-  Filter F -> forall P Q R : set T,  F (fun x => P x -> Q x -> R x) ->
+Lemma filter_app2 (T : Type) (F : filterType T) :
+  forall P Q R : set T,  F (fun x => P x -> Q x -> R x) ->
   F P -> F Q -> F R.
-Proof. by move=> ???? PQR FP; apply: filter_app; apply: filter_app FP. Qed.
+Proof. by move=> ??? PQR FP; apply: filter_app; apply: filter_app FP. Qed.
 
-Lemma filter_app3 (T : Type) (F : set_system T) :
-  Filter F -> forall P Q R S : set T, F (fun x => P x -> Q x -> R x -> S x) ->
+Lemma filter_app3 (T : Type) (F : filterType T) :
+  forall P Q R S : set T, F (fun x => P x -> Q x -> R x -> S x) ->
   F P -> F Q -> F R -> F S.
-Proof. by move=> ????? PQR FP; apply: filter_app2; apply: filter_app FP. Qed.
+Proof. by move=> ???? PQR FP; apply: filter_app2; apply: filter_app FP. Qed.
 
-Lemma filterS2 (T : Type) (F : set_system T) :
-  Filter F -> forall P Q R : set T, (forall x, P x -> Q x -> R x) ->
+Lemma filterS2 (T : Type) (F : filterType T) :
+  forall P Q R : set T, (forall x, P x -> Q x -> R x) ->
   F P -> F Q -> F R.
-Proof. by move=> ? ? ? ? ?; apply: filter_app2; apply: filterE. Qed.
+Proof. by move=> ????; apply: filter_app2; apply: filterE. Qed.
 
-Lemma filterS3 (T : Type) (F : set_system T) :
-  Filter F -> forall P Q R S : set T, (forall x, P x -> Q x -> R x -> S x) ->
+Lemma filterS3 (T : Type) (F : filterType T) :
+  forall P Q R S : set T, (forall x, P x -> Q x -> R x -> S x) ->
   F P -> F Q -> F R -> F S.
-Proof. by move=> ? ? ? ? ? ?; apply: filter_app3; apply: filterE. Qed.
+Proof. by move=> ?????; apply: filter_app3; apply: filterE. Qed.
 
-Lemma filter_const {T : Type} {F} {FF: @ProperFilter T F} (P : Prop) :
+Lemma filter_const {T : Type} {F : properFilterType T} (P : Prop) :
   F (fun=> P) -> P.
-Proof. by case: FF => + _ => /[apply] -[]. Qed.
+Proof. by case/filter_not_empty. Qed.
 
 Lemma in_filter_from {I T : Type} (D : set I) (B : I -> set T) (i : I) :
   D i -> filter_from D B (B i).
 Proof. by exists i. Qed.
 
-Lemma in_nearW {T : Type} (F : set_system T) (P : T -> Prop) (S : set T) :
-  Filter F -> F S -> (forall x, S x -> P x) -> \forall x \near F, P x.
-Proof.
-by move=> FF FS SP; apply: (@filterS _ F _ S) => // x /mem_set /SP.
-Qed.
+Lemma in_nearW {T : Type} (F : filterType T) (P : T -> Prop) (S : set T) :
+  F S -> (forall x, S x -> P x) -> \forall x \near F, P x.
+Proof. by move=> FS SP; apply: (filterS SP). Qed.
 
-Lemma near_andP {T : Type} F (b1 b2 : T -> Prop) : Filter F ->
+Lemma near_andP {T} (F : filterType T) (b1 b2 : T -> Prop) :
   (\forall x \near F, b1 x /\ b2 x) <->
     (\forall x \near F, b1 x) /\ (\forall x \near F, b2 x).
 Proof.
-move=> FF; split=> [H|[H1 H2]]; first by split; apply: filterS H => ? [].
+split=> [H|[H1 H2]]; first by split; apply: filterS H => ? [].
 by apply: filterS2 H1 H2.
 Qed.
 
-Lemma nearP_dep {T U} {F : set_system T} {G : set_system U}
-   {FF : Filter F} {FG : Filter G} (P : T -> U -> Prop) :
+Lemma nearP_dep {T U} {F : filterType T} {G : filterType U}
+    (P : T -> U -> Prop) :
   (\forall x \near F & y \near G, P x y) ->
   \forall x \near F, \forall y \near G, P x y.
 Proof.
@@ -613,8 +821,8 @@ move=> [[Q R] [/=FQ GR]] QRP.
 by apply: filterS FQ => x Q1x; apply: filterS GR => y Q2y; apply: (QRP (_, _)).
 Qed.
 
-Lemma filter2P T U (F : set_system T) (G : set_system U)
-  {FF : Filter F} {FG : Filter G} (P : set (T * U)) :
+Lemma filter2P T U (F : filterType T) (G : filterType U)
+    (P : set (T * U)) :
   (exists2 Q : set T * set U, F Q.1 /\ G Q.2
      & forall (x : T) (y : U), Q.1 x -> Q.2 y -> P (x, y))
    <-> \forall x \near (F, G), P x.
@@ -624,65 +832,57 @@ split=> [][[A B] /=[FA GB] ABP]; exists (A, B) => //=.
 by move=> a b Aa Bb; apply: (ABP (_, _)).
 Qed.
 
-Lemma filter_ex2 {T U : Type} (F : set_system T) (G : set_system U)
-  {FF : ProperFilter F} {FG : ProperFilter G} (P : set T) (Q : set U) :
-    F P -> G Q -> exists x : T, exists2 y : U, P x & Q y.
+Lemma filter_ex2 {T U} (F : properFilterType T) (G : properFilterType U)
+    (P : set T) (Q : set U) :
+  F P -> G Q -> exists x : T, exists2 y : U, P x & Q y.
 Proof.
-case: FF => + _ => /[apply] -[] x Px.
-case: FG => + _ => /[apply] -[] y Qy.
-by exists x, y.
+by move=> /filter_not_empty[x Px] /filter_not_empty[y Qy]; exists x, y.
 Qed.
-Arguments filter_ex2 {T U F G FF FG _ _}.
+Arguments filter_ex2 {T U F G _ _}.
 
-Lemma filter_fromP {I T : Type} (D : set I) (B : I -> set T) (F : set_system T) :
-  Filter F -> F `=>` filter_from D B <-> forall i, D i -> F (B i).
+Lemma filter_fromP {I T : Type} (D : set I) (B : I -> set T)
+    (F : filterType T) :
+  F `=>` filter_from D B <-> forall i, D i -> F (B i).
 Proof.
 split; first by move=> FB i ?; apply/FB/in_filter_from.
 by move=> FB P [i Di BjP]; apply: (filterS BjP); apply: FB.
 Qed.
 
-Lemma filter_fromTP {I T : Type} (B : I -> set T) (F : set_system T) :
-  Filter F -> F `=>` filter_from setT B <-> forall i, F (B i).
+Lemma filter_fromTP {I T : Type} (B : I -> set T) (F : filterType T) :
+  F `=>` filter_from setT B <-> forall i, F (B i).
 Proof.
-move=> FF; apply: (iff_trans (filter_fromP _ _ FF)).
+apply: (iff_trans (filter_fromP _ _ _)).
 by split=> [P i|P i _]; apply: P.
 Qed.
 
 Lemma filter_from_filter {I T : Type} (D : set I) (B : I -> set T) :
   (exists i : I, D i) ->
   (forall i j, D i -> D j -> exists2 k, D k & B k `<=` B i `&` B j) ->
-  Filter (filter_from D B).
+  isFilter.axioms_ _ (filter_from D B).
 Proof.
-move=> [i0 Di0] Binter; constructor; first by exists i0.
-  move=> P Q [i Di BiP] [j Dj BjQ]; have [k Dk BkPQ]:= Binter _ _ Di Dj.
+move=> Dne Binter; constructor.
+- by case: Dne => [i0 Di0]; exists i0.
+- move=> P Q [i Di BiP] [j Dj BjQ]; have [k Dk BkPQ]:= Binter _ _ Di Dj.
   by exists k => // x /BkPQ [/BiP ? /BjQ].
-by move=> P Q subPQ [i Di BiP]; exists i => //; apply: subset_trans subPQ.
+- by move=> P Q subPQ [i Di BiP]; exists i => //; apply: subset_trans subPQ.
 Qed.
 
 Lemma filter_fromT_filter {I T : Type} (B : I -> set T) :
   (exists _ : I, True) ->
   (forall i j, exists k, B k `<=` B i `&` B j) ->
-  Filter (filter_from setT B).
+  isFilter.axioms_ _ (filter_from setT B).
 Proof.
-move=> [i0 _] BI; apply: filter_from_filter; first by exists i0.
+move=> exI BI; apply: filter_from_filter => //.
 by move=> i j _ _; have [k] := BI i j; exists k.
 Qed.
 
 Lemma filter_from_proper {I T : Type} (D : set I) (B : I -> set T) :
-  Filter (filter_from D B) ->
+  isFilter.axioms_ _ (filter_from D B) ->
   (forall i, D i -> B i !=set0) ->
-  ProperFilter (filter_from D B).
+  isProperFilter.axioms_ _ (filter_from D B).
 Proof.
-move=> FF BN0; apply: Build_ProperFilter_ex => P [i Di BiP].
+move/proper_filter_ex => /[swap] BN0; apply=> P [i Di BiP].
 by have [x Bix] := BN0 _ Di; exists x; apply: BiP.
-Qed.
-
-Global Instance eventually_filter : ProperFilter eventually.
-Proof.
-eapply @filter_from_proper; last by move=> i _; exists i => /=.
-apply: filter_fromT_filter; first by exists 0%N.
-move=> i j; exists (maxn i j) => n //=.
-by rewrite geq_max => /andP[ltin ltjn].
 Qed.
 
 Lemma near_prod_nears (P : nat -> nat -> Prop) :
@@ -694,19 +894,6 @@ apply: (filterS _ hA) => i Ai.
 apply: (filterS _ hB) => k Bk.
 exact: (AB (i, k) (conj Ai Bk)).
 Qed.
-
-Canonical eventually_filterType := FilterType eventually _.
-Canonical eventually_pfilterType := PFilterType eventually (filter_not_empty _).
-
-(* N.B. This looks like it should work constructively, but I am not fluent
-  enough using `near` to make it work fast enough.
-Lemma filter_imply [T : Type] [P : Prop] [f : set T] [F : set_system T] :
-  Filter F -> (P -> \forall x \near F, f x) -> \forall x \near F, P -> f x.
-Proof.
-move=> ? PF; near=> x.
-move=> /PF.
-by case: asboolP=> [/PF|_]; by [apply: filterS|apply: nearW].
-   Unshelve. all: by end_near. Qed.*)
 
 (** Limits expressed with filters *)
 
@@ -724,30 +911,38 @@ Notation "E @[ x \oo ]" :=
   (fmap (fun x => E) \oo) : near_scope.
 Notation "f @ F" := (fmap f (nbhs F)) : near_scope.
 
-Global Instance fmap_filter T U (f : T -> U) (F : set_system T) :
-  Filter F -> Filter (f @ F).
-Proof.
-move=> FF; constructor => [|P Q|P Q PQ]; rewrite ?fmapE //=.
-- exact: filterT.
-- exact: filterI.
-- by apply: filterS=> ?/PQ.
-Qed.
-(*Typeclasses Opaque fmap.*)
+Section fmap_filter.
+Context T U (f : T -> U) (F : filterType T).
 
-Global Instance fmap_proper_filter T U (f : T -> U) (F : set_system T) :
-  ProperFilter F -> ProperFilter (f @ F).
+#[refine]
+Let fmap_filter := isFilter.Build U (f @ F) _ _ _.
 Proof.
-move=> FF; apply: Build_ProperFilter => P.
-by rewrite fmapE => /filter_not_empty[] x/= Px; exists (f x).
+- exact: filterT.
+- by move=> ??; exact: filterI.
+- by move=> P Q PQ; apply: filterS => ?/PQ.
 Qed.
-  
+
+HB.instance Definition _ := fmap_filter.
+
+End fmap_filter.
+
+Section fmap_pfilter.
+Context T U (f : T -> U) (F : properFilterType T).
+
+#[refine]
+Let fmap_pfilter := Filter_isProper.Build U (f @ F) _.
+Proof. by move=> ? /filter_not_empty[x ?]; exists (f x). Qed.
+
+HB.instance Definition _ := fmap_pfilter.
+
+End fmap_pfilter.
 
 Lemma cvg_id T (F : set_system T) : x @[x --> F] --> F.
 Proof. exact. Qed.
 Arguments cvg_id {T F}.
 
-Lemma fmap_comp {A B C} (f : B -> C) (g : A -> B) F:
-  Filter F -> (f \o g)%FUN @ F = f @ (g @ F).
+Lemma fmap_comp {A B C} (f : B -> C) (g : A -> B) (F : filterType A) :
+  (f \o g)%FUN @ F = f @ (g @ F).
 Proof. by []. Qed.
 
 Lemma appfilter U V (f : U -> V) (F : set_system U) :
@@ -765,37 +960,46 @@ Lemma cvg_comp T U V (f : T -> U) (g : U -> V)
 Proof. by move=> fFG gGH; apply: cvg_trans gGH => P /fFG. Qed.
 Arguments cvg_comp {T U V} f g {F G H}.
 
-Lemma near_eq_cvg {T U} {F : set_system T} {FF : Filter F} (f g : T -> U) :
+Lemma near_eq_cvg {T U} {F : filterType T} (f g : T -> U) :
   {near F, f =1 g} -> g @ F `=>` f @ F.
 Proof. by move=> eq_fg P /=; apply: filterS2 eq_fg => x /= <-. Qed.
 
-Lemma cvg_near_const (T U : Type) (f : T -> U) (F : set_system T) (G : set_system U) :
-  Filter F -> ProperFilter G ->
+Lemma cvg_near_const (T U : Type) (f : T -> U)
+    (F : filterType T) (G : properFilterType U) :
   (\forall y \near G, \forall x \near F, f x = y) -> f @ F --> G.
 Proof.
-move=> FF FG fFG P /= GP; rewrite !near_simpl; apply: (have_near G).
+move=> fFG P /= GP; rewrite !near_simpl; apply: (have_near G).
 by apply: filter_app fFG; near do apply: filterS => x /= ->.
 Unshelve. all: by end_near. Qed.
 
-Definition continuous_at (T U : nbhsType) (x : T) (f : T -> U) :=
+Definition continuous_at (T U : preNbhsType) (x : T) (f : T -> U) :=
   (f%function @ x --> f%function x).
 Notation continuous f := (forall x, continuous_at x f).
 
-Lemma continuous_comp (R S T : nbhsType) (f : R -> S) (g : S -> T) x :
+Lemma continuous_comp (R S T : preNbhsType) (f : R -> S) (g : S -> T) x :
   {for x, continuous f} -> {for (f x), continuous g} ->
   {for x, continuous (g \o f)}.
 Proof. exact: cvg_comp. Qed.
 
-HB.mixin Record isSubNbhs
-  (V : nbhsType) (S : pred V) U & SubChoice V S U & Nbhs U := {
+HB.mixin Record isSubPreNbhs
+  (V : preNbhsType) (S : pred V) U & SubChoice V S U & PreNbhs U := {
   continuous_valE : continuous (val : U -> V)
 }.
 
+Module isSubNbhs.
+#[deprecated(since="mathcomp 2.7.0",use=isSubPreNbhs.Build)]
+Notation Build V S U := (isSubPreNbhs.Build V S U).
+End isSubNbhs.
+
+#[short(type="subPreNbhsType")]
+HB.structure Definition SubPreNbhs (V : preNbhsType) (S : pred V) :=
+  { U of SubChoice V S U & PreNbhs U & isSubPreNbhs V S U }.
+
 #[short(type="subNbhsType")]
 HB.structure Definition SubNbhs (V : nbhsType) (S : pred V) :=
-  { U of SubChoice V S U & Nbhs U & isSubNbhs V S U}.
+  { U of Nbhs U & SubPreNbhs V S U }.
 
-Lemma near_fun (T T' : nbhsType) (f : T -> T') (x : T) (P : T' -> Prop) :
+Lemma near_fun (T T' : preNbhsType) (f : T -> T') (x : T) (P : T' -> Prop) :
     {for x, continuous f} ->
   (\forall y \near f x, P y) -> (\forall x0 \near x, P (f x0)).
 Proof. exact. Qed.
@@ -809,55 +1013,40 @@ Arguments globally {T} A _ /.
 
 Lemma globally0 {T : Type} (A : set T) : globally set0 A. Proof. by []. Qed.
 
-Global Instance globally_filter {T : Type} (A : set T) :
-  Filter (globally A).
+Section globally_filter.
+Context {T} (A : set T).
+
+#[refine]
+Let globally_filter := isFilter.Build _ (globally A) _ _ _.
 Proof.
-constructor => //= P Q; last by move=> PQ AP x /AP /PQ.
-by move=> AP AQ x Ax; split; [apply: AP|apply: AQ].
+- by [].
+- by move=> P Q AP AQ x Ax; split; [apply: AP|apply: AQ].
+- by move=> P Q PQ AP x /AP /PQ.
 Qed.
 
-Global Instance globally_properfilter {T : Type} (A : set T) a :
-  A a -> ProperFilter (globally A).
+HB.instance Definition _ := globally_filter.
+
+End globally_filter.
+
+Lemma globally_properfilter {T : Type} (A : set T) a :
+  A a -> isProperFilter.axioms_ _ (globally A).
 Proof.
-by move=> Aa; apply: Build_ProperFilter => P PA; exists a; apply: PA.
+by move=> Aa; apply: proper_filter_ex => // P PA; exists a; apply: PA.
 Qed.
 
 (** Specific filters *)
 
 (** Filters for pairs *)
 
-Global Instance filter_prod_filter T U (F : set_system T) (G : set_system U) :
-  Filter F -> Filter G -> Filter (filter_prod F G).
-Proof.
-move=> FF FG; apply: filter_from_filter.
-  by exists (setT, setT); split; apply: filterT.
-move=> [P Q] [P' Q'] /= [FP GQ] [FP' GQ'].
-exists (P `&` P', Q `&` Q') => /=; first by split; apply: filterI.
-by move=> [x y] [/= [??] []].
-Qed.
-
-Canonical prod_filter_on T U (F : filter_on T) (G : filter_on U) :=
-  FilterType (filter_prod F G) (filter_prod_filter _ _).
-
-Global Instance filter_prod_proper {T1 T2 : Type}
-  {F : (T1 -> Prop) -> Prop} {G : (T2 -> Prop) -> Prop}
-  {FF : ProperFilter F} {FG : ProperFilter G} :
-  ProperFilter (filter_prod F G).
-Proof.
-split; last exact: filter_prod_filter.
-move=> P [] []/= A B [] /filter_not_empty[] x Ax /filter_not_empty[] y By PAB.
-by exists (x, y); apply: PAB.
-Qed.
-
-Lemma filter_prod1 {T U} {F : set_system T} {G : set_system U}
-  {FG : Filter G} (P : set T) :
+Lemma filter_prod1 {T U} {F : set_system T} {G : filterType U}
+    (P : set T) :
   (\forall x \near F, P x) -> \forall x \near F & _ \near G, P x.
 Proof.
 by move=> FP; exists (P, setT)=> //= [|[?? []//]]; split=> //; exact: filterT.
 Qed.
 
-Lemma filter_prod2 {T U} {F : set_system T} {G : set_system U}
-  {FF : Filter F} (P : set U) :
+Lemma filter_prod2 {T U} {F : filterType T} {G : set_system U}
+    (P : set U) :
   (\forall y \near G, P y) -> \forall _ \near F & y \near G, P y.
 Proof.
 by move=> FP; exists (setT, P)=> //= [|[?? []//]]; split=> //; exact: filterT.
@@ -871,39 +1060,38 @@ move=> T U F G P Q.
 by exists (prop_of P, prop_of Q) => //=; split; exact: prop_ofP.
 Qed.
 
-Lemma near_pair {T U} {F : set_system T} {G : set_system U}
-    {FF : Filter F} {FG : Filter G} (P : in_filter F) (Q : in_filter G) x :
+Lemma near_pair {T U} {F : filterType T} {G : filterType U}
+    (P : in_filter F) (Q : in_filter G) x :
   prop_of P x.1 -> prop_of Q x.2 -> prop_of (in_filter_prod P Q) x.
 Proof. by case: x=> x y; do ?rewrite prop_ofE/=. Qed.
 
-Lemma cvg_fst {T U F G} {FG : Filter G} : (@fst T U) @ filter_prod F G --> F.
+Lemma cvg_fst {T U F} {G : filterType U} : (@fst T U) @ filter_prod F G --> F.
 Proof. by move=> P; exact: filter_prod1. Qed.
 
-Lemma cvg_snd {T U F G} {FF : Filter F} : (@snd T U) @ filter_prod F G --> G.
+Lemma cvg_snd {T U} {F : filterType T} {G} : (@snd T U) @ filter_prod F G --> G.
 Proof. by move=> P; exact: filter_prod2. Qed.
 
 Lemma near_map {T U} (f : T -> U) (F : set_system T) (P : set U) :
   (\forall y \near f @ F, P y) = (\forall x \near F, P (f x)).
 Proof. by []. Qed.
 
-Lemma filter_pair_set (T T' : Type) (F : set_system T) (F' : set_system T') :
-   Filter F -> Filter F' ->
+Lemma filter_pair_set (T T' : Type) (F : filterType T) (F' : filterType T') :
    forall (P : set T) (P' : set T') (Q : set (T * T')),
    (forall x x', P x -> P' x' -> Q (x, x')) -> F P /\ F' P' ->
    filter_prod F F' Q.
 Proof.
-by move=> FF FF' P P' Q PQ [FP FP'];
+by move=> P P' Q PQ [FP FP'];
    near=> x do [have := PQ x.1 x.2; rewrite -surjective_pairing; apply];
    [apply: cvg_fst | apply: cvg_snd].
 Unshelve. all: by end_near. Qed.
 
-Lemma filter_pair_near_of (T T' : Type) (F : set_system T) (F' : set_system T') :
-   Filter F -> Filter F' ->
-   forall (P : @in_filter T F) (P' : @in_filter T' F') (Q : set (T * T')),
-   (forall x x', prop_of P x -> prop_of P' x' -> Q (x, x')) ->
-   filter_prod F F' Q.
+Lemma filter_pair_near_of (T T' : Type)
+    (F : filterType T) (F' : filterType T') :
+  forall (P : @in_filter T F) (P' : @in_filter T' F') (Q : set (T * T')),
+  (forall x x', prop_of P x -> prop_of P' x' -> Q (x, x')) ->
+  filter_prod F F' Q.
 Proof.
-move=> FF FF' [P FP] [P' FP'] Q PQ; rewrite prop_ofE in FP FP' PQ.
+move=> [P FP] [P' FP'] Q PQ; rewrite prop_ofE in FP FP' PQ.
 by exists (P, P') => //= -[t t'] [] /=; exact: PQ.
 Qed.
 
@@ -912,8 +1100,8 @@ Tactic Notation "near=>" ident(x) ident(y) :=
 Tactic Notation "near" constr(F) "=>" ident(x) ident(y) :=
   apply: (have_near F); near=> x y.
 
-Lemma cvg_pair {T U V F} {G : set_system U} {H : set_system V}
-  {FF : Filter F} {FG : Filter G} {FH : Filter H} (f : T -> U) (g : T -> V) :
+Lemma cvg_pair {T U V} {F : filterType T} {G : filterType U} {H : filterType V}
+    (f : T -> U) (g : T -> V) :
   f @ F --> G -> g @ F --> H ->
   (f x, g x) @[x --> F] --> (G, H).
 Proof.
@@ -922,14 +1110,13 @@ by apply: ABP; split=> //=; near: x; [apply: fFG|apply: gFH].
 Unshelve. all: by end_near. Qed.
 
 Lemma cvg_comp2 {T U V W}
-  {F : set_system T} {G : set_system U} {H : set_system V} {I : set_system W}
-  {FF : Filter F} {FG : Filter G} {FH : Filter H}
-  (f : T -> U) (g : T -> V) (h : U -> V -> W) :
+    {F : filterType T} {G : filterType U} {H : filterType V} {I : set_system W}
+    (f : T -> U) (g : T -> V) (h : U -> V -> W) :
   f @ F --> G -> g @ F --> H ->
   h (fst x) (snd x) @[x --> (G, H)] --> I ->
   h (f x) (g x) @[x --> F] --> I.
 Proof. by move=> fFG gFH hGHI P /= IP; apply: cvg_pair (hGHI _ IP). Qed.
-Arguments cvg_comp2 {T U V W F G H I FF FG FH f g h} _ _ _.
+Arguments cvg_comp2 {T U V W F G H I f g h} _ _ _.
 Definition cvg_to_comp_2 := @cvg_comp2.
 
 (** Restriction of a filter to a domain *)
@@ -945,19 +1132,19 @@ Lemma near_withinE D F (P : set T) :
   (\forall x \near within D F, P x) = {near F, D `<=` P}.
 Proof. by []. Qed.
 
-Lemma withinT F D : Filter F -> within D F D.
-Proof. by move=> FF; rewrite /within/=; apply: filterE. Qed.
+Lemma withinT (F : filterType T) D : within D F D.
+Proof. by rewrite /within/=; apply: filterE. Qed.
 
-Lemma near_withinT F D : Filter F -> \forall x \near within D F, D x.
+Lemma near_withinT (F : filterType T) D : \forall x \near within D F, D x.
 Proof. exact: withinT. Qed.
 
-Lemma cvg_within {F} {FF : Filter F} D : within D F --> F.
+Lemma cvg_within {F : filterType T} D : within D F --> F.
 Proof. by move=> P; apply: filterS. Qed.
 
 End within.
 
-Lemma cvg_to_withinP (T U : Type) {F : set_system T} {FF : Filter F}
-    {G : set_system U} {FG : Filter G} (f : T -> U) (A : set U) :
+Lemma cvg_to_withinP (T U : Type) {F : filterType T} {G : filterType U}
+    (f : T -> U) (A : set U) :
   (f @ F --> within A G) <-> (f @ F --> G /\ \forall x \near F, A (f x)).
 Proof.
 split.
@@ -968,56 +1155,62 @@ split.
   by apply: filterS2 fA => t ?; exact.
 Unshelve. all: by end_near. Qed.
 
-Global Instance within_filter T D F : Filter F -> Filter (@within T D F).
+Section within_filter.
+Context T (D : set T) (F : filterType T).
+
+#[refine]
+Let within_filter := isFilter.Build T (within D F) _ _ _.
 Proof.
-move=> FF; rewrite /within; constructor => /=.
 - exact: filterE.
 - by move=> P Q/=; apply: filterS2 => x DP DQ Dx; split; [exact: DP|exact: DQ].
 - by move=> P Q subPQ; apply: filterS => x DP /DP /subPQ.
 Qed.
 
-#[global] Typeclasses Opaque within.
+HB.instance Definition _ := within_filter.
 
-Canonical within_filter_on T D (F : filter_on T) :=
-  FilterType (within D F) (within_filter _ _).
+End within_filter.
 
-Lemma within_cvg_to_within {T U : Type} {F : set_system T} {FF : Filter F}
-    {G : set_system U} {FG : Filter G} (f : T -> U) (A : set T) (B : set U) :
+Lemma within_cvg_to_within {T U : Type} {F : filterType T} {G : filterType U}
+    (f : T -> U) (A : set T) (B : set U) :
   (\forall x \near F, A x -> B (f x)) -> f @ F --> G ->
   f @ within A F --> within B G.
 Proof.
-move=> near_hom fFG; apply/cvg_to_withinP; split.
-- by apply: cvg_trans fFG; apply: cvg_app; exact: cvg_within.
-- by rewrite near_withinE.
+move=> near_hom fFG; apply/cvg_to_withinP; split=> //.
+by apply: cvg_trans fFG; apply: cvg_app; exact: cvg_within.
 Qed.
 
 Definition subset_filter {T} (F : set_system T) (D : set T) :=
   [set P : set {x | D x} | F [set x | forall Dx : D x, P (exist _ x Dx)]].
 Arguments subset_filter {T} F D _.
 
-Global Instance subset_filter_filter T F (D : set T) :
-  Filter F -> Filter (subset_filter F D).
+Section subset_filter_filter.
+Context {T} (F : filterType T) (D : set T).
+
+#[refine]
+Let subset_filter_filter := isFilter.Build _ (subset_filter F D) _ _ _.
 Proof.
-move=> FF; constructor; rewrite /subset_filter/=.
 - exact: filterE.
-- by move=> P Q/=; exact: filterS2.
+- by move=> P Q /=; exact: filterS2.
 - by move=> P Q subPQ; apply: filterS => R PD Dx; apply: subPQ.
 Qed.
-#[global] Typeclasses Opaque subset_filter.
+
+HB.instance Definition _ := subset_filter_filter.
+
+End subset_filter_filter.
 
 (* For using near on sets in a filter *)
 Section NearSet.
-Context {Y : Type} (F : set_system Y) (PF : ProperFilter F).
+Context {Y : Type} (F : properFilterType Y).
 
 Definition powerset_filter_from : set_system (set Y) := filter_from
   [set M | [/\ M `<=` F,
     (forall E1 E2, M E1 -> F E2 -> E2 `<=` E1 -> M E2) & M !=set0 ] ]
   id.
 
-Global Instance powerset_filter_from_filter : ProperFilter powerset_filter_from.
+Let powerset_filter_from_filter :
+  isProperFilter.axioms_ _ powerset_filter_from.
 Proof.
-split.
-  by move=> P [] Q/= [] _ _ [] X /[swap] /[apply] PX; exists X.
+apply: filter_from_proper => [|? [] //].
 apply: filter_from_filter.
   by exists F; split => //; exists setT; exact: filterT.
 move=> M N /= [entM subM [M0 MM0]] [entN subN [N0 NN0]].
@@ -1038,6 +1231,8 @@ exists [set E | exists P Q, [/\ M P, N Q & E `<=>` P `&` Q] ]; first split.
   apply: (subN _ _ MQ); first exact: filterS entPQ.
   by apply: (subset_trans EPQ); apply: subIsetr.
 Qed.
+
+HB.instance Definition _ := powerset_filter_from_filter.
 
 Lemma near_small_set : \forall E \near powerset_filter_from, F E.
 Proof. by exists F => //; split => //; exists setT; exact: filterT. Qed.
@@ -1071,16 +1266,13 @@ Qed.
 
 End NearSet.
 
-Lemma near_powerset_map {T U : Type} (f : T -> U) (F : set_system T)
-  (P : set U -> Prop) :
-  ProperFilter F ->
+Lemma near_powerset_map {T U : Type} (f : T -> U) (F : properFilterType T)
+    (P : set_system U) :
   (\forall y \near powerset_filter_from (f x @[x --> F]), P y) ->
   (\forall y \near powerset_filter_from F, P (f @` y)).
 Proof.
-move=> FF [] G /= [Gf Gs [D GD GP]].
-have PpF : ProperFilter (powerset_filter_from F).
-  exact: powerset_filter_from_filter.
-have /= := Gf _ GD; rewrite nbhs_simpl => FfD.
+move=> [] G /= [Gf Gs [D GD GP]].
+have /= := Gf _ GD => FfD.
 near=> M; apply: GP; apply: (Gs D) => //.
   apply: filterS; first exact: preimage_image.
   exact: (near (near_small_set _) M).
@@ -1093,22 +1285,23 @@ Section PrincipalFilters.
 Definition principal_filter {X : Type} (x : X) : set_system X :=
   globally [set x].
 
+Let principal_filter_proper {X : Type} (x : X) :
+  isProperFilter.axioms_ _ (principal_filter x).
+Proof. exact: globally_properfilter. Qed.
+
+HB.instance Definition _ {X} (x : X) := principal_filter_proper x.
+
 (** we introducing an alias for pointed types with principal filters *)
 Definition principal_filter_type (P : Type) : Type := P.
 HB.instance Definition _ (P : choiceType) :=
   Choice.copy (principal_filter_type P) P.
-HB.instance Definition _ (P : pointedType) :=
-  Pointed.on (principal_filter_type P).
 HB.instance Definition _ (P : choiceType) :=
   hasNbhs.Build (principal_filter_type P) principal_filter.
 HB.instance Definition _ (P : pointedType) :=
-  Filtered.on (principal_filter_type P).
+  Pointed.on (principal_filter_type P).
 
 Lemma principal_filterP {X} (x : X) (W : set X) : principal_filter x W <-> W x.
 Proof. by split=> [|? ? ->]; [exact|]. Qed.
-
-Lemma principal_filter_proper {X} (x : X) : ProperFilter (principal_filter x).
-Proof. exact: globally_properfilter. Qed.
 
 HB.instance Definition _ := hasNbhs.Build bool principal_filter.
 
